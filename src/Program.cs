@@ -1,7 +1,7 @@
 using System;
 using System.Windows.Forms;
 
-namespace MultiScreenRDP
+namespace RdpToolbox
 {
     internal static class Program
     {
