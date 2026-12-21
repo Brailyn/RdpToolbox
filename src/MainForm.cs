@@ -72,9 +72,36 @@ namespace RdpToolbox
         private CheckBox checkAutoClickDrives;
         private CheckBox checkAutoClickClipboard;
         private CheckBox checkAutoClickPrinters;
+        private ComboBox comboTheme;
+        private Button buttonFileHandler;
 
-        public MainForm()
+        private const string ThemeSystem = "System";
+        private const string ThemeLight = "Light";
+        private const string ThemeDark = "Dark";
+
+        private bool darkTheme;
+
+        // The .rdp file this instance was opened with, when started as the file handler.
+        private readonly IncomingRdpFile incomingRdp;
+
+        // Keys this tool decides itself, so a file it was opened with must not override them:
+        // choosing the screen layout is the reason for opening the file here, and redirections
+        // follow the auto-click choices. Any signature stops matching once the file is rewritten.
+        // The server port is folded into the address when the file is read.
+        private static readonly HashSet<string> ToolOwnedRdpKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
+            "full address", "server port", "username", "administrative session",
+            "screen mode id", "use multimon", "selectedmonitors", "span monitors",
+            "smart sizing", "dynamic resolution", "desktopwidth", "desktopheight", "winposstr",
+            "redirectclipboard", "disableclipboardredirection", "redirectprinters",
+            "redirectdrives", "drivestoredirect", "redirectwebauthn", "redirectsmartcards",
+            "signature", "signscope"
+        };
+
+        internal MainForm(IncomingRdpFile incomingRdp)
+        {
+            this.incomingRdp = incomingRdp;
+
             appDataDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "RdpToolbox");
@@ -100,10 +127,48 @@ namespace RdpToolbox
                 settings.Client == "freerdp" ? ClientFreeRdp : ClientAuto;
             checkAdminSession.Checked = settings.AdminSession == "1";
             checkWindowedSpan.Checked = settings.WindowedSpan == "1";
+            comboTheme.SelectedItem =
+                settings.Theme == "light" ? ThemeLight :
+                settings.Theme == "dark" ? ThemeDark : ThemeSystem;
+            darkTheme = ThemeService.IsDark(SelectedThemeSetting());
             UpdateAutoClickEnabledState();
 
             RefreshServerHistoryItems();
             LoadMonitors(settings.Monitors);
+
+            // Pre-fill from the file and leave the monitor choice to the user. The rest of the
+            // file is carried into the session at launch - see WriteRdpFile.
+            if (incomingRdp != null)
+            {
+                comboServer.Text = incomingRdp.Server;
+                textUser.Text = incomingRdp.Username;
+                Text = "RDP Toolbox - " + incomingRdp.Server;
+                statusLabel.Text = "Opened " + Path.GetFileName(incomingRdp.Path) +
+                    ". Choose the monitors, then Launch RDP.";
+            }
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            ThemeService.Apply(this, darkTheme);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+
+            // Started by another program, so make sure the window is not
+            // left behind it.
+            if (incomingRdp != null)
+                Activate();
+        }
+
+        // Refreshed on activation, so the button reflects a choice just made in Default apps.
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            UpdateFileHandlerButton();
         }
 
         private void InitializeComponent()
@@ -236,6 +301,20 @@ namespace RdpToolbox
             };
             Controls.Add(checkWindowedSpan);
 
+            var labelTheme = new Label { Text = "Theme:", Location = new Point(590, 626), AutoSize = true };
+            Controls.Add(labelTheme);
+
+            comboTheme = new ComboBox
+            {
+                Location = new Point(645, 622),
+                Size = new Size(110, 24),
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            comboTheme.Items.AddRange(new object[] { ThemeSystem, ThemeLight, ThemeDark });
+            comboTheme.SelectedIndex = 0;
+            comboTheme.SelectionChangeCommitted += ComboTheme_SelectionChangeCommitted;
+            Controls.Add(comboTheme);
+
             var tips = new ToolTip();
             tips.SetToolTip(checkWindowedSpan,
                 "Spans the selected monitors as a positioned window instead of full screen.\r\n" +
@@ -254,6 +333,14 @@ namespace RdpToolbox
             var buttonDiagnostics = new Button { Text = "Diagnostics", Location = new Point(168, 668), Size = new Size(100, 32) };
             buttonDiagnostics.Click += ButtonDiagnostics_Click;
             Controls.Add(buttonDiagnostics);
+
+            buttonFileHandler = new Button { Location = new Point(276, 668), Size = new Size(160, 32) };
+            buttonFileHandler.Click += ButtonFileHandler_Click;
+            Controls.Add(buttonFileHandler);
+            tips.SetToolTip(buttonFileHandler,
+                "Opens .rdp files in RDP Toolbox with the server and username filled in,\r\n" +
+                "so you can choose monitors before launching.");
+            UpdateFileHandlerButton();
 
             var buttonLaunch = new Button { Text = "Launch RDP", Location = new Point(700, 668), Size = new Size(110, 32) };
             buttonLaunch.Click += ButtonLaunch_Click;
@@ -284,6 +371,75 @@ namespace RdpToolbox
             checkAutoClickPrinters.Enabled = notAll;
         }
 
+        private string SelectedThemeSetting()
+        {
+            var choice = comboTheme.SelectedItem as string;
+            if (choice == ThemeLight) return "light";
+            if (choice == ThemeDark) return "dark";
+            return "system";
+        }
+
+        private void ComboTheme_SelectionChangeCommitted(object sender, EventArgs e)
+        {
+            darkTheme = ThemeService.IsDark(SelectedThemeSetting());
+            ThemeService.Apply(this, darkTheme);
+            previewPanel.Invalidate();
+            SettingsService.SaveTheme(settingsFile, SelectedThemeSetting());
+        }
+
+        private void UpdateFileHandlerButton()
+        {
+            buttonFileHandler.Text =
+                RdpFileAssociationService.IsRegistered() && RdpFileAssociationService.IsDefault()
+                    ? "Remove .rdp Handler"
+                    : "Set as .rdp Handler...";
+        }
+
+        private void ButtonFileHandler_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                if (RdpFileAssociationService.IsRegistered() && RdpFileAssociationService.IsDefault())
+                {
+                    var answer = MessageBox.Show(
+                        "Stop opening .rdp files with RDP Toolbox?\n\n" +
+                        "Windows will ask which app to use the next time a .rdp file is opened.",
+                        "Remove .rdp handler",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question);
+                    if (answer != DialogResult.Yes)
+                        return;
+
+                    RdpFileAssociationService.Unregister();
+                    statusLabel.Text = "RDP Toolbox no longer handles .rdp files.";
+                }
+                else
+                {
+                    // Also re-run when already registered, so a moved exe updates the path.
+                    RdpFileAssociationService.Register();
+                    MessageBox.Show(
+                        "RDP Toolbox is registered for .rdp files.\n\n" +
+                        "Windows only lets you choose the default app yourself, so Default apps " +
+                        "will open next: set .rdp to RDP Toolbox there.",
+                        "Set as .rdp handler",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    RdpFileAssociationService.OpenDefaultAppsSettings();
+                    statusLabel.Text = "Registered for .rdp files - choose RDP Toolbox in Default apps to finish.";
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Could not update the .rdp file registration:\n\n" + ex.Message,
+                    "RDP Toolbox",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+
+            UpdateFileHandlerButton();
+        }
+
         private void RefreshServerHistoryItems()
         {
             var current = comboServer.Text;
@@ -295,7 +451,7 @@ namespace RdpToolbox
 
         private void ButtonHistory_Click(object sender, EventArgs e)
         {
-            using (var form = new ServerHistoryForm(historyFile))
+            using (var form = new ServerHistoryForm(historyFile, darkTheme))
             {
                 if (form.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(form.SelectedServer))
                     comboServer.Text = form.SelectedServer;
@@ -544,7 +700,7 @@ namespace RdpToolbox
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.WhiteSmoke);
+            g.Clear(darkTheme ? Color.FromArgb(24, 24, 24) : Color.WhiteSmoke);
 
             previewRects = new List<PreviewRectInfo>();
 
@@ -588,15 +744,15 @@ namespace RdpToolbox
 
                 bool isSelected = selectedMonitorValues.Contains(mon.Value);
 
-                var fillColor = isSelected
-                    ? Color.FromArgb(190, 208, 230, 255)
-                    : Color.FromArgb(180, 225, 225, 225);
+                var fillColor = darkTheme
+                    ? (isSelected ? Color.FromArgb(220, 0, 95, 184) : Color.FromArgb(255, 58, 58, 58))
+                    : (isSelected ? Color.FromArgb(190, 208, 230, 255) : Color.FromArgb(180, 225, 225, 225));
 
                 using (var brush = new SolidBrush(fillColor))
-                using (var pen = new Pen(Color.DimGray, 2))
+                using (var pen = new Pen(darkTheme ? Color.FromArgb(140, 140, 140) : Color.DimGray, 2))
                 using (var font = new Font("Segoe UI", 20, FontStyle.Bold))
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                using (var textBrush = new SolidBrush(Color.Black))
+                using (var textBrush = new SolidBrush(darkTheme ? ThemeService.DarkText : Color.Black))
                 {
                     g.FillRectangle(brush, rect);
                     g.DrawRectangle(pen, rect.X, rect.Y, rect.Width, rect.Height);
@@ -668,7 +824,8 @@ namespace RdpToolbox
             bool promptForCredentials,
             bool adminSession,
             bool spanAsPositionedWindow,
-            bool downgradeCodecForTunnel)
+            bool downgradeCodecForTunnel,
+            IncomingRdpFile carryOver)
         {
             var lines = new List<string>
             {
@@ -791,37 +948,21 @@ namespace RdpToolbox
             lines.Add("redirectwebauthn:i:" + (redirectWebAuthn ? 1 : 0));
             lines.Add("redirectsmartcards:i:0");
 
+            // Opened from another program's .rdp file: keep whatever else it set up - gateway,
+            // authentication, credential handling for a tunnel - that this tool does not decide
+            // itself. Anything written above wins over the same setting in the file.
+            if (carryOver != null)
+            {
+                var written = new HashSet<string>(lines.Select(IncomingRdpFile.KeyOf), StringComparer.OrdinalIgnoreCase);
+                foreach (var line in carryOver.Lines)
+                {
+                    var key = IncomingRdpFile.KeyOf(line);
+                    if (!ToolOwnedRdpKeys.Contains(key) && written.Add(key))
+                        lines.Add(line);
+                }
+            }
+
             File.WriteAllLines(rdpFile, lines, System.Text.Encoding.ASCII);
-        }
-
-        // True when the session goes through a port forward on this machine - a jump client or
-        // gateway listening on loopback - rather than straight to the host.
-        private static bool IsTunnelledAddress(string server)
-        {
-            if (string.IsNullOrWhiteSpace(server))
-                return false;
-
-            // Strip any port, and the brackets IPv6 literals are written with.
-            var host = server.Trim();
-            if (host.StartsWith("["))
-            {
-                var close = host.IndexOf(']');
-                if (close > 0)
-                    host = host.Substring(1, close - 1);
-            }
-            else
-            {
-                var colon = host.IndexOf(':');
-                if (colon > 0)
-                    host = host.Substring(0, colon);
-            }
-
-            if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host == "::1")
-                return true;
-
-            System.Net.IPAddress address;
-            return System.Net.IPAddress.TryParse(host, out address) &&
-                   System.Net.IPAddress.IsLoopback(address);
         }
 
         private void ButtonDetect_Click(object sender, EventArgs e)
@@ -916,9 +1057,22 @@ namespace RdpToolbox
 
             // Only msrdc needs this, and only through a tunnel: mstsc's legacy path performs
             // fine there, so leave its settings alone.
-            bool downgradeCodecForTunnel = clientSelection.IsMsrdc && IsTunnelledAddress(server);
+            bool downgradeCodecForTunnel = clientSelection.IsMsrdc && TunnelAddress.IsTunnelled(server);
 
             bool hasPassword = !string.IsNullOrEmpty(password);
+
+            // Carry the opened file's other settings over only while it is still that file's
+            // server - pointed somewhere else, its gateway and authentication would not apply.
+            var carryOver = incomingRdp != null &&
+                string.Equals(server, incomingRdp.Server, StringComparison.OrdinalIgnoreCase)
+                    ? incomingRdp
+                    : null;
+
+            // Without a password, normally prompt for one. A launcher's file knows better for its
+            // own tunnel, which may sign in on the far side and supply none.
+            bool promptForCredentials = !hasPassword;
+            if (!hasPassword && carryOver != null && carryOver.GetValue("prompt for credentials") != null)
+                promptForCredentials = carryOver.GetValue("prompt for credentials") == "1";
             string stagedCredentialServer = null;
 
             // FreeRDP receives the credential as an argument, so staging one in Credential
@@ -940,7 +1094,8 @@ namespace RdpToolbox
                 checkAutoClickPrinters.Checked,
                 SelectedClientSetting(),
                 checkAdminSession.Checked,
-                checkWindowedSpan.Checked);
+                checkWindowedSpan.Checked,
+                SelectedThemeSetting());
 
             if (clientSelection.IsFreeRdp)
             {
@@ -961,10 +1116,11 @@ namespace RdpToolbox
                 redirectDrives,
                 redirectPrinters,
                 redirectWebAuthn,
-                !hasPassword,
+                promptForCredentials,
                 checkAdminSession.Checked,
                 spanAsPositionedWindow,
-                downgradeCodecForTunnel);
+                downgradeCodecForTunnel,
+                carryOver);
 
             ServerHistoryService.Add(historyFile, server);
             RefreshServerHistoryItems();
@@ -1043,7 +1199,7 @@ namespace RdpToolbox
         {
             var selection = new ClientSelection();
             var clientChoice = SelectedClientSetting();
-            bool tunnelled = IsTunnelledAddress(targetAddress);
+            bool tunnelled = TunnelAddress.IsTunnelled(targetAddress);
 
             if (clientChoice == "mstsc")
             {

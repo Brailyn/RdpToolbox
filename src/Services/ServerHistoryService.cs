@@ -8,7 +8,6 @@ namespace RdpToolbox.Services
     internal static class ServerHistoryService
     {
         private const int MaxEntries = 25;
-        private const string IgnoredServer = "127.0.0.1";
 
         public static List<string> Load(string historyFile)
         {
@@ -25,7 +24,9 @@ namespace RdpToolbox.Services
         {
             server = (server ?? "").Trim();
 
-            if (server.Length == 0 || server.Equals(IgnoredServer, StringComparison.OrdinalIgnoreCase))
+            // Local tunnels (a jump client or gateway listening on loopback) get a new port every
+            // session, so remembering them only fills the list with dead entries.
+            if (server.Length == 0 || TunnelAddress.IsTunnelled(server))
                 return;
 
             var entries = Load(historyFile);

@@ -62,6 +62,10 @@
     <Compile Include="Services\RdpClientLocator.cs" />
     <Compile Include="Services\DiagnosticsService.cs" />
     <Compile Include="Services\FreeRdpService.cs" />
+    <Compile Include="Services\IncomingRdpFile.cs" />
+    <Compile Include="Services\RdpFileAssociationService.cs" />
+    <Compile Include="Services\ThemeService.cs" />
+    <Compile Include="Services\TunnelAddress.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="App.config" />

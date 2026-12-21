@@ -22,6 +22,8 @@ namespace RdpToolbox.Services
         // spanned session on the wrong monitor, at the cost of a title bar and no full screen,
         // so it stays opt-in.
         public string WindowedSpan = "0";
+        // "system" | "light" | "dark"
+        public string Theme = "system";
     }
 
     internal static class SettingsService
@@ -54,6 +56,7 @@ namespace RdpToolbox.Services
                     case "Client": settings.Client = value; break;
                     case "AdminSession": settings.AdminSession = value; break;
                     case "WindowedSpan": settings.WindowedSpan = value; break;
+                    case "Theme": settings.Theme = value; break;
                 }
             }
 
@@ -71,20 +74,49 @@ namespace RdpToolbox.Services
             bool autoClickPrinters,
             string client,
             bool adminSession,
-            bool windowedSpan)
+            bool windowedSpan,
+            string theme)
+        {
+            Write(settingsFile, new AppSettings
+            {
+                Monitors = monitors,
+                AutoConnect = autoConnect ? "1" : "0",
+                AutoClickAll = autoClickAll ? "1" : "0",
+                AutoClickWebAuthn = autoClickWebAuthn ? "1" : "0",
+                AutoClickDrives = autoClickDrives ? "1" : "0",
+                AutoClickClipboard = autoClickClipboard ? "1" : "0",
+                AutoClickPrinters = autoClickPrinters ? "1" : "0",
+                Client = client,
+                AdminSession = adminSession ? "1" : "0",
+                WindowedSpan = windowedSpan ? "1" : "0",
+                Theme = theme
+            });
+        }
+
+        // The theme takes effect as soon as it is picked, so it is saved then too - without
+        // also saving the rest of the form, which is otherwise only remembered on launch.
+        public static void SaveTheme(string settingsFile, string theme)
+        {
+            var settings = Load(settingsFile);
+            settings.Theme = theme;
+            Write(settingsFile, settings);
+        }
+
+        private static void Write(string settingsFile, AppSettings settings)
         {
             var lines = new List<string>
             {
-                "Monitors=" + monitors,
-                "AutoConnect=" + (autoConnect ? "1" : "0"),
-                "AutoClickAll=" + (autoClickAll ? "1" : "0"),
-                "AutoClickWebAuthn=" + (autoClickWebAuthn ? "1" : "0"),
-                "AutoClickDrives=" + (autoClickDrives ? "1" : "0"),
-                "AutoClickClipboard=" + (autoClickClipboard ? "1" : "0"),
-                "AutoClickPrinters=" + (autoClickPrinters ? "1" : "0"),
-                "Client=" + client,
-                "AdminSession=" + (adminSession ? "1" : "0"),
-                "WindowedSpan=" + (windowedSpan ? "1" : "0")
+                "Monitors=" + settings.Monitors,
+                "AutoConnect=" + settings.AutoConnect,
+                "AutoClickAll=" + settings.AutoClickAll,
+                "AutoClickWebAuthn=" + settings.AutoClickWebAuthn,
+                "AutoClickDrives=" + settings.AutoClickDrives,
+                "AutoClickClipboard=" + settings.AutoClickClipboard,
+                "AutoClickPrinters=" + settings.AutoClickPrinters,
+                "Client=" + settings.Client,
+                "AdminSession=" + settings.AdminSession,
+                "WindowedSpan=" + settings.WindowedSpan,
+                "Theme=" + settings.Theme
             };
 
             File.WriteAllLines(settingsFile, lines);

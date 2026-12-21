@@ -7,15 +7,23 @@ namespace RdpToolbox
     public class ServerHistoryForm : Form
     {
         private readonly string historyFile;
+        private readonly bool darkTheme;
         private FlowLayoutPanel listPanel;
 
         public string SelectedServer { get; private set; }
 
-        public ServerHistoryForm(string historyFile)
+        public ServerHistoryForm(string historyFile, bool darkTheme)
         {
             this.historyFile = historyFile;
+            this.darkTheme = darkTheme;
             InitializeComponent();
             LoadEntries();
+        }
+
+        protected override void OnLoad(System.EventArgs e)
+        {
+            base.OnLoad(e);
+            ThemeService.Apply(this, darkTheme);
         }
 
         private void InitializeComponent()
@@ -72,6 +80,10 @@ namespace RdpToolbox
             {
                 listPanel.Controls.Add(BuildRow(server));
             }
+
+            // Rows are rebuilt after a delete, so they need the theme again.
+            if (IsHandleCreated)
+                ThemeService.Apply(listPanel, darkTheme);
         }
 
         private Control BuildRow(string server)

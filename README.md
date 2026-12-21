@@ -59,8 +59,9 @@ clicking through the RDP connection prompt every time.
 - Optional password field: stages the credential in Windows Credential Manager for
   the target server before launching the client, then removes it again once the
   session closes, so the client can sign in without prompting for a password.
-- Remembers previously used server addresses (excluding `127.0.0.1`) with a history
-  picker that lets you reuse or delete individual entries.
+- Remembers previously used server addresses with a history picker that lets you
+  reuse or delete individual entries. Local tunnel addresses (`127.0.0.1`,
+  `localhost`, any port) are left out, since they change every session.
 - Remembers your monitor selection and auto-click options between runs
   (`settings.ini`).
 - Writes a standard `.rdp` file and launches it via `mstsc.exe` (or `msrdc.exe`, see
@@ -70,6 +71,12 @@ clicking through the RDP connection prompt every time.
   **All** to accept every checkbox on the prompt, or pick individual resources
   (**WebAuthn**, **Drives**, **Clipboard**, **Printers**) to both enable that
   resource for the session and pre-accept it on the prompt.
+- **.rdp file handler**: **Set as .rdp Handler** registers RDP Toolbox for `.rdp`
+  files (per user, no admin rights needed). Opening a `.rdp` file then opens RDP
+  Toolbox with the server and username filled in, so you can pick monitors before
+  launching. See [Opening .rdp files](#opening-rdp-files).
+- **Light and dark themes**: follows the Windows app theme by default, or pick
+  **Light** or **Dark** from the **Theme** selector.
 - A single **Open Data Folder** button opens the folder holding the settings, server
   history, and generated `.rdp` file, instead of listing each file path.
 
@@ -87,6 +94,24 @@ clicking through the RDP connection prompt every time.
 
 Settings, server history, and the generated `.rdp` file are stored under
 `%APPDATA%\RdpToolbox\`.
+
+## Opening .rdp files
+
+Tools that launch a session by opening a `.rdp` file - for example one pointing at
+a local tunnel whose port changes every time - can hand it to RDP Toolbox instead,
+which saves copying the address and username in by hand.
+
+1. In RDP Toolbox, click **Set as .rdp Handler...**. Windows does not let programs
+   make themselves the default, so Default apps opens next: set `.rdp` to
+   **RDP Toolbox** there (or right-click any `.rdp` file > **Open with** >
+   **Choose another app** > **RDP Toolbox** > **Always**).
+2. Open a `.rdp` file. RDP Toolbox opens with the address and username filled in.
+   Choose the monitors and **Launch RDP**.
+
+The session uses your monitor, resolution, redirection and client choices; any
+other settings in the opened file (authentication, gateway and so on) are kept.
+RemoteApp files are passed straight to `mstsc` unchanged. Once RDP Toolbox is the
+default, the button changes to **Remove .rdp Handler**.
 
 ## Building from source
 
